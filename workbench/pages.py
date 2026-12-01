@@ -1,6 +1,7 @@
 from html import escape
 from urllib.parse import urlencode
 
+from effects.follow import ACTIVE, PAUSED
 from record.actions import SAMPLING
 from record.recap import RehearsalRecap
 from record.receipts import ActionReceipt
@@ -112,6 +113,36 @@ def _render_feedback(feedback: SubmissionFeedback, rehearsal: str) -> str:
             f'data-target="{escape(feedback.target or "")}">{detail}{escape(feedback.message)} {receipt}</p>')
 
 
+def _follow_form(view: Preview, lamp: PreviewLamp) -> str:
+    key = escape(lamp.lamp)
+    scope = _hidden('rehearsal', view.rehearsal)
+    options = ['<option value="">（不跟色）</option>']
+    for item in view.lamps:
+        if item.lamp == lamp.lamp:
+            continue
+        selected = ' selected' if lamp.follow_source == item.lamp else ''
+        options.append(
+            f'<option value="{escape(item.lamp)}"{selected}>{escape(item.label)}（{escape(item.lamp)}）</option>'
+        )
+    return (f'<form id="follow-{key}" action="/follow" method="post">{scope}'
+            f'{_hidden("target", lamp.lamp)}'
+            f'<label>跟色来源 <select name="source">{"".join(options)}</select></label>'
+            f'<button type="submit">设置跟色</button></form>')
+
+
+def _follow_sample_form(view: Preview, lamp: PreviewLamp) -> str:
+    if lamp.follow_state not in (ACTIVE, PAUSED) or not lamp.observation or lamp.action_id is None:
+        return ''
+    key = escape(lamp.lamp)
+    scope = _hidden('rehearsal', view.rehearsal)
+    targets = ''.join(f'<option value="{escape(item.lamp)}">{escape(item.label)}（{escape(item.lamp)}）</option>'
+                      for item in view.lamps)
+    return (f'<form id="sample-follow-{key}" action="/sample-follow" method="post">{scope}'
+            f'{_hidden("source", lamp.lamp)}{_hidden("observation", lamp.observation)}'
+            f'<label>按所见跟色取样给 <select name="target">{targets}</select></label>'
+            f'<button type="submit">跟色取样</button></form>')
+
+
 def _lamp_forms(view: Preview, lamp: PreviewLamp) -> str:
     key = escape(lamp.lamp)
     scope = _hidden('rehearsal', view.rehearsal)
@@ -130,18 +161,24 @@ def _lamp_forms(view: Preview, lamp: PreviewLamp) -> str:
 <button type="submit">取样</button></form>''')
         forms.append(f'''<form id="withdraw-{key}" action="/withdraw" method="post">{scope}
 {_hidden('action_id', str(lamp.action_id))}<button type="submit">撤下 #{lamp.action_id}</button></form>''')
+    forms.append(_follow_form(view, lamp))
+    follow_sample = _follow_sample_form(view, lamp)
+    if follow_sample:
+        forms.append(follow_sample)
     return ''.join(forms)
 
 
 def _effect_row(
     rehearsal: str, lamp: str, label: str, color: str, color_label: str, rgb: str,
     action_id: int | None, source_action_id: int | None, forms: str | None = None,
+    follow_state: str = 'ordinary', follow_path: str = '',
 ) -> str:
     action = _receipt_link(rehearsal, action_id, '底色')
     source = _receipt_link(rehearsal, source_action_id, '无')
     operations = '' if forms is None else f'<td>{forms}</td>'
     return (f'<tr data-lamp="{escape(lamp)}" data-color="{escape(color)}" data-rgb="{escape(rgb)}" '
-            f'data-action="{_number(action_id)}" data-source="{_number(source_action_id)}">'
+            f'data-action="{_number(action_id)}" data-source="{_number(source_action_id)}" '
+            f'data-follow-state="{escape(follow_state)}" data-follow-path="{escape(follow_path)}">'
             f'<th scope="row">{escape(label)}（{escape(lamp)}）</th>'
             f'<td><span class="chip" aria-hidden="true" style="background:{escape(rgb)}"></span> '
             f'{escape(color_label)}（{escape(color)}）</td><td>{action}</td><td>{source}</td>{operations}</tr>')
@@ -159,6 +196,7 @@ def render_preview(view: Preview, feedback: SubmissionFeedback | None = None) ->
     rows = ''.join(_effect_row(
         view.rehearsal, lamp.lamp, lamp.label, lamp.color.key, lamp.color.label, lamp.color.rgb,
         lamp.action_id, lamp.source_action_id, None if view.closed else _lamp_forms(view, lamp),
+        lamp.follow_state, lamp.follow_path,
     ) for lamp in view.lamps)
     refresh = _url('/preview', rehearsal=view.rehearsal)
     if view.closed:
@@ -184,9 +222,11 @@ def render_receipt(receipt: ActionReceipt) -> str:
     status = 'withdrawn' if receipt.withdrawn else 'effective'
     origin = _receipt_link(action.rehearsal, action.source_action_id, '无')
     preview = _url('/preview', rehearsal=action.rehearsal)
+    follow_path = '' if action.follow_path is None else action.follow_path
     return _page(f'动作 #{action.action_id}', f'''
 <dl id="receipt" data-action="{action.action_id}" data-order="{action.sequence}" data-kind="{escape(action.kind)}"
- data-lamp="{escape(action.lamp)}" data-color="{escape(action.color)}" data-source="{_number(action.source_action_id)}" data-state="{status}">
+ data-lamp="{escape(action.lamp)}" data-color="{escape(action.color)}" data-source="{_number(action.source_action_id)}"
+ data-follow-path="{escape(follow_path)}" data-state="{status}">
 <dt>排练</dt><dd>{escape(action.rehearsal)}</dd><dt>受理序</dt><dd>{action.sequence}</dd>
 <dt>动作</dt><dd>{'取样' if action.kind == SAMPLING else '人工设色'}</dd>
 <dt>灯位</dt><dd>{escape(action.lamp)}</dd><dt>色样</dt><dd>{escape(action.color)}</dd>
@@ -197,7 +237,7 @@ def render_receipt(receipt: ActionReceipt) -> str:
 def render_recap(recap: RehearsalRecap) -> str:
     rows = ''.join(_effect_row(
         recap.rehearsal, lamp.lamp, lamp.label, lamp.color, lamp.color_label, lamp.rgb,
-        lamp.action_id, lamp.source_action_id,
+        lamp.action_id, lamp.source_action_id, None, lamp.follow_state, lamp.follow_path,
     ) for lamp in recap.lamps)
     preview = _url('/preview', rehearsal=recap.rehearsal)
     return _page(f'排练 {recap.rehearsal} 收场单', f'''

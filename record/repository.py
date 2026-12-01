@@ -42,19 +42,43 @@ class RecordRepository:
                 document TEXT NOT NULL
             )
         ''')
+        self.connection.execute('''
+            CREATE TABLE IF NOT EXISTS follow_links (
+                rehearsal TEXT NOT NULL REFERENCES rehearsals(number),
+                target TEXT NOT NULL,
+                source TEXT NOT NULL,
+                PRIMARY KEY (rehearsal, target),
+                UNIQUE (rehearsal, target, source)
+            )
+        ''')
+        self.connection.execute('''
+            CREATE TABLE IF NOT EXISTS follow_state_versions (
+                rehearsal TEXT NOT NULL REFERENCES rehearsals(number),
+                lamp TEXT NOT NULL,
+                version INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (rehearsal, lamp)
+            )
+        ''')
+        columns = {
+            row['name'] for row in self.connection.execute('PRAGMA table_info(effect_actions)')
+        }
+        if 'follow_path' not in columns:
+            self.connection.execute('ALTER TABLE effect_actions ADD COLUMN follow_path TEXT')
 
     def append_action(
         self, rehearsal: str, kind: str, lamp: str, color: str, source_action_id: int | None = None,
+        follow_path: str | None = None,
     ) -> ActionRecord:
         sequence = self.connection.execute(
             'SELECT COALESCE(MAX(sequence), 0) + 1 FROM effect_actions WHERE rehearsal = ?',
             (rehearsal,),
         ).fetchone()[0]
         cursor = self.connection.execute('''
-            INSERT INTO effect_actions (rehearsal, sequence, kind, lamp, color, source_action_id)
-            VALUES (?, ?, ?, ?, ?, ?)
-        ''', (rehearsal, sequence, kind, lamp, color, source_action_id))
-        return ActionRecord(cursor.lastrowid, rehearsal, sequence, kind, lamp, color, source_action_id)
+            INSERT INTO effect_actions (rehearsal, sequence, kind, lamp, color, source_action_id, follow_path)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        ''', (rehearsal, sequence, kind, lamp, color, source_action_id, follow_path))
+        return ActionRecord(cursor.lastrowid, rehearsal, sequence, kind, lamp, color,
+                            source_action_id, follow_path)
 
     def append_withdrawal(self, fact: WithdrawalFact) -> None:
         self.connection.execute(
@@ -94,3 +118,34 @@ class RecordRepository:
         data = json.loads(row['document'])
         data['lamps'] = tuple(RecapLamp(**lamp) for lamp in data['lamps'])
         return RehearsalRecap(**data)
+
+    def read_follow_links(self, rehearsal: str) -> dict[str, str]:
+        rows = self.connection.execute(
+            'SELECT target, source FROM follow_links WHERE rehearsal = ? ORDER BY target', (rehearsal,),
+        )
+        return {row['target']: row['source'] for row in rows}
+
+    def follow_state_version(self, rehearsal: str, lamp: str) -> int:
+        row = self.connection.execute(
+            'SELECT version FROM follow_state_versions WHERE rehearsal = ? AND lamp = ?',
+            (rehearsal, lamp),
+        ).fetchone()
+        return 0 if row is None else int(row['version'])
+
+    def bump_follow_state_versions(self, rehearsal: str, lamps) -> None:
+        for lamp in lamps:
+            self.connection.execute('''
+                INSERT INTO follow_state_versions (rehearsal, lamp, version) VALUES (?, ?, 1)
+                ON CONFLICT(rehearsal, lamp) DO UPDATE SET version = version + 1
+            ''', (rehearsal, lamp))
+
+    def set_follow_link(self, rehearsal: str, target: str, source: str) -> None:
+        self.connection.execute('''
+            INSERT INTO follow_links (rehearsal, target, source) VALUES (?, ?, ?)
+            ON CONFLICT(rehearsal, target) DO UPDATE SET source = excluded.source
+        ''', (rehearsal, target, source))
+
+    def clear_follow_link(self, rehearsal: str, target: str) -> None:
+        self.connection.execute(
+            'DELETE FROM follow_links WHERE rehearsal = ? AND target = ?', (rehearsal, target),
+        )

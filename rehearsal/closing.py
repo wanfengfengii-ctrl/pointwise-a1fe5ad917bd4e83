@@ -1,3 +1,4 @@
+from effects.follow import project_follow
 from effects.projection import project_effects
 from record.recap import RehearsalRecap, build_recap
 from record.repository import RecordRepository
@@ -29,7 +30,8 @@ def close_session(
     revision = scenes.get_revision(rehearsal.revision_id)
     actions, withdrawals = records.read_history(number)
     projection = project_effects(revision, actions, withdrawals)
-    recap = build_recap(number, revision, projection)
+    follow = project_follow(revision, records.read_follow_links(number), projection)
+    recap = build_recap(number, revision, projection, follow)
     records.save_recap(recap)
     rehearsals.mark_closed(number)
     return recap

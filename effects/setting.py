@@ -1,3 +1,4 @@
+from effects.follow import changed_lamps, follow_signature
 from record.actions import SETTING, ActionRecord
 from record.repository import RecordRepository
 from rehearsal.admission import require_open_rehearsal
@@ -21,4 +22,12 @@ def set_color(
         raise SettingRejected(f'灯位 {lamp_key} 未找到。')
     if not color_is_allowed(revision.palette, lamp.allowed, color):
         raise SettingRejected(f'灯位 {lamp_key} 不允许色样 {color}。')
-    return records.append_action(number, SETTING, lamp.key, color)
+    actions, withdrawals = records.read_history(number)
+    links = records.read_follow_links(number)
+    before = follow_signature(revision, links, actions, withdrawals)
+    record = records.append_action(number, SETTING, lamp.key, color)
+    actions_after, withdrawals_after = records.read_history(number)
+    changed = changed_lamps(before, follow_signature(revision, links, actions_after, withdrawals_after))
+    if changed:
+        records.bump_follow_state_versions(number, changed)
+    return record

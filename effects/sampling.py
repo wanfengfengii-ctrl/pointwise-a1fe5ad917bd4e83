@@ -1,3 +1,4 @@
+from effects.follow import changed_lamps, follow_signature
 from effects.projection import project_effects
 from record.actions import SAMPLING, ActionRecord
 from record.repository import RecordRepository
@@ -31,4 +32,11 @@ def sample(
         raise SamplingRejected(f'灯位 {target} 未找到。', 'target_lamp')
     if not color_is_allowed(revision.palette, lamp.allowed, source.color):
         raise SamplingRejected(f'灯位 {target} 不允许色样 {source.color}。', 'target_color')
-    return records.append_action(number, SAMPLING, lamp.key, source.color, source.action_id)
+    links = records.read_follow_links(number)
+    before = follow_signature(revision, links, actions, withdrawals)
+    record = records.append_action(number, SAMPLING, lamp.key, source.color, source.action_id)
+    actions_after, withdrawals_after = records.read_history(number)
+    changed = changed_lamps(before, follow_signature(revision, links, actions_after, withdrawals_after))
+    if changed:
+        records.bump_follow_state_versions(number, changed)
+    return record

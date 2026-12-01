@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from effects.follow import FollowProjection
+from effects.follow_actions import sample_follow, set_follow
 from effects.projection import EffectProjection
 from effects.sampling import sample
 from effects.setting import set_color
@@ -58,6 +60,16 @@ class Application:
     def sample(self, number: str, target: str, source_action_id: int) -> ActionRecord:
         with self.database.write() as connection:
             return sample(*_repositories(connection), number, target, source_action_id)
+
+    def set_follow(self, number: str, target: str, source: str) -> FollowProjection:
+        with self.database.write() as connection:
+            return set_follow(*_repositories(connection), number, target, source)
+
+    def sample_follow(
+        self, number: str, source_lamp: str, target: str, observation: str,
+    ) -> ActionRecord:
+        with self.database.write() as connection:
+            return sample_follow(*_repositories(connection), number, source_lamp, target, observation)
 
     def withdraw(self, number: str, action_id: int) -> EffectProjection:
         with self.database.write() as connection:

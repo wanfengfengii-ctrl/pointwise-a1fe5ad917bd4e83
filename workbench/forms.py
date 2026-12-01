@@ -54,3 +54,18 @@ def positive_number(fields: dict[str, str], key: str) -> int:
 def parse_sample_form(fields: dict[str, str]) -> SampleForm:
     choice = PresentedChoice(required(fields, 'rehearsal'), positive_number(fields, 'source_action_id'))
     return SampleForm(choice, required(fields, 'target'))
+
+
+def parse_follow_form(fields: dict[str, str]) -> tuple[str, str, str]:
+    rehearsal = required(fields, 'rehearsal')
+    target = required(fields, 'target')
+    # source 允许为空：空值表示解除该灯的来源灯。
+    return rehearsal, target, fields.get('source', '').strip()
+
+
+def parse_follow_sample_form(fields: dict[str, str]) -> tuple[str, str, str, str]:
+    rehearsal = required(fields, 'rehearsal')
+    source = required(fields, 'source')
+    target = required(fields, 'target')
+    observation = required(fields, 'observation')
+    return rehearsal, source, target, observation

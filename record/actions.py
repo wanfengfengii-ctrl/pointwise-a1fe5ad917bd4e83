@@ -13,6 +13,7 @@ class ActionRecord:
     lamp: str
     color: str
     source_action_id: int | None
+    follow_path: str | None = None
 
 
 @dataclass(frozen=True)

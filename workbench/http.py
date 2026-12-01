@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+from effects.follow import FollowCycleRejected, ObservationStale
+from effects.follow_actions import FollowSamplingRejected, FollowTargetRejected
 from effects.sampling import SamplingRejected
 from effects.setting import SettingRejected
 from effects.withdrawal import WithdrawalRejected
@@ -16,7 +18,15 @@ from scene.intake import SceneInputError, parse_scene_form
 from scene.publication import PublicationRejected
 from workbench.application import Application, build_application
 from workbench.feedback import accepted_feedback, rejected_feedback
-from workbench.forms import FormError, parse_form, parse_sample_form, positive_number, required
+from workbench.forms import (
+    FormError,
+    parse_follow_form,
+    parse_follow_sample_form,
+    parse_form,
+    parse_sample_form,
+    positive_number,
+    required,
+)
 from workbench.pages import render_error, render_opening, render_preview, render_recap, render_receipt, render_scene_input
 
 
@@ -91,6 +101,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self._open(fields)
             elif path in ('/set', '/sample', '/withdraw'):
                 self._change_effect(path, fields)
+            elif path == '/follow':
+                self._follow(fields)
+            elif path == '/sample-follow':
+                self._sample_follow(fields)
             elif path == '/close':
                 self._send(200, render_recap(self.application.close_session(required(fields, 'rehearsal'))))
             else:
@@ -147,6 +161,44 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             feedback = rejected_feedback(str(exc), choice, target)
         self._send(status, render_preview(self.application.preview(number), feedback))
 
+    def _follow(self, fields: dict[str, str]) -> None:
+        number, target, source = parse_follow_form(fields)
+        try:
+            self.application.set_follow(number, target, source)
+        except FollowCycleRejected as exc:
+            feedback = rejected_feedback(str(exc), target=target)
+            self._send(422, render_preview(self.application.preview(number), feedback))
+            return
+        except FollowTargetRejected as exc:
+            feedback = rejected_feedback(str(exc), target=target)
+            self._send(422, render_preview(self.application.preview(number), feedback))
+            return
+        except RehearsalClosed as exc:
+            feedback = rejected_feedback(str(exc), target=target)
+            self._send(409, render_preview(self.application.preview(number), feedback))
+            return
+        message = '跟色关系已解除。' if source == '' else f'灯位 {target} 已改跟 {source}。'
+        self._send(200, render_preview(self.application.preview(number), accepted_feedback(message)))
+
+    def _sample_follow(self, fields: dict[str, str]) -> None:
+        number, source, target, observation = parse_follow_sample_form(fields)
+        try:
+            action = self.application.sample_follow(number, source, target, observation)
+        except ObservationStale as exc:
+            feedback = rejected_feedback(str(exc), target=target)
+            self._send(409, render_preview(self.application.preview(number), feedback))
+            return
+        except FollowSamplingRejected as exc:
+            status = {'withdrawn_source': 409}.get(exc.reason, 422)
+            feedback = rejected_feedback(str(exc), target=target)
+            self._send(status, render_preview(self.application.preview(number), feedback))
+            return
+        except RehearsalClosed as exc:
+            feedback = rejected_feedback(str(exc), target=target)
+            self._send(409, render_preview(self.application.preview(number), feedback))
+            return
+        feedback = accepted_feedback('跟色取样已受理。', action.action_id, target=target)
+        self._send(200, render_preview(self.application.preview(number), feedback))
 
 def serve(application: Application, port: int = 8000) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(('127.0.0.1', port), partial(WorkbenchHandler, application=application))

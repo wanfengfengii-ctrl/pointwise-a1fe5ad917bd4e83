@@ -1,3 +1,4 @@
+from effects.follow import changed_lamps, follow_signature
 from effects.projection import EffectProjection, project_effects
 from record.actions import WithdrawalFact
 from record.repository import RecordRepository
@@ -22,6 +23,12 @@ def withdraw(
     current = project_effects(revision, actions, withdrawals)
     if not current.is_effective(action_id):
         return current
+    links = records.read_follow_links(number)
+    before = follow_signature(revision, links, actions, withdrawals)
     fact = WithdrawalFact(number, action_id)
     records.append_withdrawal(fact)
-    return project_effects(revision, actions, (*withdrawals, fact))
+    actions_after, withdrawals_after = records.read_history(number)
+    changed = changed_lamps(before, follow_signature(revision, links, actions_after, withdrawals_after))
+    if changed:
+        records.bump_follow_state_versions(number, changed)
+    return project_effects(revision, actions_after, withdrawals_after)
