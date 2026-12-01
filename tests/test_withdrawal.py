@@ -1,0 +1,87 @@
+from tests.browser import WorkbenchCase
+
+
+class WithdrawalTest(WorkbenchCase):
+    def _derived_b(self, page):
+        red = self.browser.submit(page.forms['set-A'], color='red')
+        a = red.accepted_id()
+        sampled = self.browser.submit(red.forms['sample-A'], target='B')
+        return sampled, a, sampled.accepted_id()
+
+    def test_transitive_withdrawal(self):
+        page, a, b1 = self._derived_b(self.open())
+        derived_c = self.browser.submit(page.forms['sample-B'], target='C')
+        c = derived_c.accepted_id()
+        covered = self.browser.submit(derived_c.forms['set-B'], color='red')
+        b2 = covered.accepted_id()
+        withdrawn = self.browser.submit(covered.forms['withdraw-A'])
+        self.assertEqual(withdrawn.status, 200, withdrawn.body)
+        self.assertEqual(withdrawn.colors(), {'A': 'white', 'B': 'red', 'C': 'white'})
+        self.assertEqual(withdrawn.action_count(), 4)
+        self.assertEqual(withdrawn.lamps['B']['data-action'], str(b2))
+        self.assert_receipt('dress', a, kind='set', lamp='A', color='red', state='withdrawn')
+        self.assert_receipt('dress', b1, kind='sample', lamp='B', color='red', source=a, state='withdrawn')
+        self.assert_receipt('dress', c, kind='sample', lamp='C', color='red', source=b1, state='withdrawn')
+        self.assert_receipt('dress', b2, kind='set', lamp='B', color='red')
+        repeat = self.browser.submit(covered.forms['withdraw-A'])
+        self.assertEqual(repeat.status, 200, repeat.body)
+        self.assertEqual(repeat.lamps, withdrawn.lamps)
+
+    def test_independent_source(self):
+        page, a, b1 = self._derived_b(self.open())
+        covered = self.browser.submit(page.forms['set-B'], color='red')
+        b2 = covered.accepted_id()
+        derived_c = self.browser.submit(covered.forms['sample-B'], target='C')
+        c = derived_c.accepted_id()
+        withdrawn = self.browser.submit(derived_c.forms['withdraw-A'])
+        self.assertEqual(withdrawn.status, 200, withdrawn.body)
+        self.assertEqual(withdrawn.colors(), {'A': 'white', 'B': 'red', 'C': 'red'})
+        self.assertEqual(withdrawn.lamps['C']['data-action'], str(c))
+        self.assert_receipt('dress', c, kind='sample', lamp='C', color='red', source=b2)
+        self.assert_receipt('dress', b1, kind='sample', lamp='B', color='red', source=a, state='withdrawn')
+
+    def test_previous_valid(self):
+        opened = self.open()
+        blue = self.browser.submit(opened.forms['set-C'], color='blue')
+        earlier = blue.accepted_id()
+        page, _, b1 = self._derived_b(blue)
+        red = self.browser.submit(page.forms['sample-B'], target='C')
+        later = red.accepted_id()
+        restored = self.browser.submit(red.forms['withdraw-A'])
+        self.assertEqual(restored.status, 200, restored.body)
+        self.assertEqual(restored.colors(), {'A': 'white', 'B': 'white', 'C': 'blue'})
+        self.assertEqual(restored.lamps['C']['data-action'], str(earlier))
+        self.assert_receipt('dress', earlier, kind='set', lamp='C', color='blue')
+        self.assert_receipt('dress', later, kind='sample', lamp='C', color='red', source=b1, state='withdrawn')
+
+    def test_old_form_cannot_switch_same_color_source(self):
+        page, a, b1 = self._derived_b(self.open())
+        old = page.forms['sample-B']
+        with_c = self.browser.submit(old, target='C')
+        c = with_c.accepted_id()
+        covered = self.browser.submit(with_c.forms['set-B'], color='red')
+        b2 = covered.accepted_id()
+        after = self.browser.submit(covered.forms['withdraw-A'])
+        self.assertEqual(after.status, 200, after.body)
+        self.assertEqual(after.colors(), {'A': 'white', 'B': 'red', 'C': 'white'})
+        new = after.forms['sample-B']
+        self.assertEqual(old.fields['source_action_id'], str(b1))
+        self.assertEqual(new.fields['source_action_id'], str(b2))
+        rejected = self.browser.submit(old, target='C')
+        self.assertEqual(rejected.status, 409, rejected.body)
+        feedback = rejected.nodes['feedback']
+        self.assertEqual(feedback['data-status'], 'rejected')
+        self.assertEqual(feedback['data-choice'], str(b1))
+        self.assertEqual(feedback['data-target'], 'C')
+        self.assertEqual(feedback['data-receipt'], '')
+        self.assertIn(f'原试色 #{b1} 已撤销', rejected.body)
+        self.assertEqual(rejected.lamps, after.lamps)
+        self.assertEqual(rejected.action_count(), 4)
+        self.assertEqual(self.browser.preview('dress').action_count(), 4)
+        self.assert_receipt('dress', b1, kind='sample', lamp='B', color='red', source=a, state='withdrawn')
+        self.assert_receipt('dress', c, kind='sample', lamp='C', color='red', source=b1, state='withdrawn')
+        accepted = self.browser.submit(new, target='C')
+        replacement = accepted.accepted_id()
+        self.assertEqual(accepted.colors(), {'A': 'white', 'B': 'red', 'C': 'red'})
+        self.assertEqual(accepted.action_count(), 5)
+        self.assert_receipt('dress', replacement, kind='sample', lamp='C', color='red', source=b2)

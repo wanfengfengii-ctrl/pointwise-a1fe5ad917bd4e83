@@ -1,0 +1,13 @@
+{
+  "name": "河岸幕景",
+  "colors": [
+    {"key": "white", "label": "幕白", "rgb": "#f5eee0"},
+    {"key": "red", "label": "朱红", "rgb": "#bd3e31"},
+    {"key": "blue", "label": "靛蓝", "rgb": "#375b96"}
+  ],
+  "lamps": [
+    {"key": "A", "label": "左幕", "base": "white", "allowed": ["white", "red", "blue"]},
+    {"key": "B", "label": "中幕", "base": "white", "allowed": ["white", "red", "blue"]},
+    {"key": "C", "label": "右幕", "base": "white", "allowed": ["white", "red", "blue"]}
+  ]
+}
